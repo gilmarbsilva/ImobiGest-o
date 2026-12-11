@@ -53,6 +53,14 @@ import {
 import { Owner, Tenant, Property, Contract, Payment, Broker, Inspection, Maintenance } from './types';
 import Auth from './Auth';
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
+import {
+  CONSOLIDATED_COLUMNS,
+  MONTH_NAMES,
+  buildConsolidatedReportData,
+  exportConsolidatedCsv,
+  exportConsolidatedXlsx,
+  formatReportDate,
+} from './utils/consolidatedReport';
 
 const FinancialCard = ({ title, value, liquidValue, clients, charges, color, progress, onClick, isActive }: any) => {
   const colors: any = {
@@ -222,7 +230,11 @@ export default function App() {
   const [reportEndDate, setReportEndDate] = useState<string>(
     new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).toISOString().split('T')[0]
   );
-  const [printType, setPrintType] = useState<'all' | 'financial' | 'contracts' | 'details'>('all');
+  const [consolidatedMonth, setConsolidatedMonth] = useState<string>(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  });
+  const [printType, setPrintType] = useState<'all' | 'financial' | 'contracts' | 'details' | 'consolidated'>('all');
 
   // Form states
   const [showModal, setShowModal] = useState(false);
@@ -300,10 +312,27 @@ export default function App() {
   };
 
   const handlePrint = (type: typeof printType) => {
+    const existingStyle = document.getElementById('landscape-print-style');
+    if (existingStyle) existingStyle.remove();
+
+    let styleEl: HTMLStyleElement | null = null;
+    if (type === 'consolidated') {
+      styleEl = document.createElement('style');
+      styleEl.id = 'landscape-print-style';
+      styleEl.textContent = '@media print { @page { size: A4 landscape; margin: 8mm; } }';
+      document.head.appendChild(styleEl);
+    }
+
+    const cleanup = () => {
+      if (styleEl && styleEl.parentNode) styleEl.parentNode.removeChild(styleEl);
+      setPrintType('all');
+    };
+
     setPrintType(type);
+    window.addEventListener('afterprint', cleanup, { once: true });
     setTimeout(() => {
       window.print();
-      setPrintType('all');
+      cleanup();
     }, 100);
   };
 
@@ -2363,7 +2392,15 @@ export default function App() {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 print:hidden">
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 print:hidden">
+                    <ReportCard
+                      title="Consolidado Mensal"
+                      desc="Planilha mensal unificada de recebimentos, repasses, comissões e vencimentos."
+                      onClick={() => {
+                        const el = document.getElementById('report-consolidated-section');
+                        el?.scrollIntoView({ behavior: 'smooth' });
+                      }}
+                    />
                     <ReportCard
                       title="Repasses Pendentes"
                       desc="Lista de valores recebidos aguardando transferência para proprietários."
@@ -2387,6 +2424,43 @@ export default function App() {
                     />
                   </div>
 
+                  {(() => {
+                    const consolidatedData = buildConsolidatedReportData({
+                      monthKey: consolidatedMonth,
+                      contracts,
+                      payments,
+                      properties,
+                      owners,
+                      tenants,
+                    });
+                    const [selectedYear, selectedMonthNum] = consolidatedMonth.split('-');
+                    const currentYear = new Date().getFullYear();
+                    const yearSet = new Set<number>([
+                      currentYear - 2,
+                      currentYear - 1,
+                      currentYear,
+                      currentYear + 1,
+                      currentYear + 2,
+                    ]);
+                    payments.forEach((p) => {
+                      const y1 = Number(p.due_date?.slice(0, 4));
+                      const y2 = Number(p.received_date?.slice(0, 4));
+                      if (y1 > 2000) yearSet.add(y1);
+                      if (y2 > 2000) yearSet.add(y2);
+                    });
+                    contracts.forEach((c) => {
+                      const y1 = Number(c.start_date?.slice(0, 4));
+                      const y2 = Number(c.end_date?.slice(0, 4));
+                      if (y1 > 2000) yearSet.add(y1);
+                      if (y2 > 2000 && y2 <= currentYear + 10) yearSet.add(y2);
+                    });
+                    const availableYears = Array.from(yearSet).sort((a, b) => a - b);
+                    const fmtMoney = (v: number | null) =>
+                      v != null
+                        ? `R$ ${v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                        : '-';
+
+                    return (
                   <div className="bg-white p-8 rounded-3xl border border-slate-200 print:border-none print:p-0 shadow-sm overflow-hidden min-h-[500px]">
                     <div className="flex justify-between items-center mb-8 print:hidden">
                       <h3 className="text-xl font-bold flex items-center space-x-2">
@@ -2401,15 +2475,177 @@ export default function App() {
                     <div id="report-content" className={`space-y-12 ${
                       printType === 'financial' ? 'print-financial-only' : 
                       printType === 'contracts' ? 'print-contracts-only' : 
-                      printType === 'details' ? 'print-details-only' : ''
+                      printType === 'details' ? 'print-details-only' : 
+                      printType === 'consolidated' ? 'print-consolidated-only' : ''
                     }`}>
                       <div className="report-header text-center border-b border-slate-100 pb-8">
                         <h2 className="text-3xl font-bold text-emerald-600 mb-2">ImobiGestão - Relatório Gerencial</h2>
                         <div className="flex flex-col items-center space-y-1">
-                          <p className="text-slate-700 font-bold">Período: {formatDate(reportStartDate)} a {formatDate(reportEndDate)}</p>
+                          <p className="text-slate-700 font-bold">
+                            {printType === 'consolidated'
+                              ? `Relatório Consolidado Mensal: ${consolidatedData.title}`
+                              : `Período: ${formatDate(reportStartDate)} a ${formatDate(reportEndDate)}`}
+                          </p>
                           <p className="text-slate-400 text-xs">Gerado em: {new Date().toLocaleString('pt-BR')}</p>
                         </div>
                       </div>
+
+                      <section id="report-consolidated-section" className="space-y-4">
+                        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-l-4 border-emerald-500 pl-4 py-1">
+                          <div className="flex items-center gap-3 flex-wrap">
+                            <h4 className="text-lg font-bold text-slate-800">Relatório Consolidado Mensal</h4>
+                            <span className="px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-black tracking-wide">
+                              {consolidatedData.title}
+                            </span>
+                            <span className="text-xs text-slate-400 font-medium print:hidden">
+                              {consolidatedData.rows.length} {consolidatedData.rows.length === 1 ? 'registro' : 'registros'}
+                            </span>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2 print:hidden">
+                            <select
+                              aria-label="Mês do relatório consolidado"
+                              value={selectedMonthNum}
+                              onChange={(e) => setConsolidatedMonth(`${selectedYear}-${e.target.value}`)}
+                              className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold text-slate-700 outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
+                            >
+                              {MONTH_NAMES.map((name, idx) => {
+                                const val = String(idx + 1).padStart(2, '0');
+                                return (
+                                  <option key={val} value={val}>
+                                    {name}
+                                  </option>
+                                );
+                              })}
+                            </select>
+
+                            <select
+                              aria-label="Ano do relatório consolidado"
+                              value={selectedYear}
+                              onChange={(e) => setConsolidatedMonth(`${e.target.value}-${selectedMonthNum}`)}
+                              className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold text-slate-700 outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
+                            >
+                              {availableYears.map((y) => (
+                                <option key={y} value={String(y)}>
+                                  {y}
+                                </option>
+                              ))}
+                            </select>
+
+                            <button
+                              type="button"
+                              onClick={() => exportConsolidatedXlsx(consolidatedData, consolidatedMonth)}
+                              disabled={consolidatedData.rows.length === 0}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-xs font-bold transition-all shadow-sm"
+                              title="Exportar para Excel (.xlsx)"
+                            >
+                              <FileSpreadsheet size={15} />
+                              <span>.XLSX</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => exportConsolidatedCsv(consolidatedData, consolidatedMonth)}
+                              disabled={consolidatedData.rows.length === 0}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed text-xs font-bold transition-all"
+                              title="Exportar para CSV (.csv)"
+                            >
+                              <Download size={15} />
+                              <span>.CSV</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => handlePrint('consolidated')}
+                              disabled={consolidatedData.rows.length === 0}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed text-xs font-bold transition-all"
+                              title="Imprimir em modo paisagem"
+                            >
+                              <Printer size={15} />
+                              <span>Imprimir Paisagem</span>
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="overflow-x-auto rounded-2xl border border-slate-200 print:rounded-none print:border-slate-300">
+                          <table className="w-full text-xs text-left whitespace-nowrap">
+                            <thead>
+                              <tr className="bg-slate-100/80 border-b border-slate-200 text-slate-700">
+                                {CONSOLIDATED_COLUMNS.map((col, idx) => (
+                                  <th
+                                    key={`${col}-${idx}`}
+                                    className={`px-3 py-3 font-black uppercase tracking-wider text-[10px] ${
+                                      [2, 4, 6, 8, 11].includes(idx)
+                                        ? 'text-right'
+                                        : [3, 5, 7, 9, 10, 12].includes(idx)
+                                        ? 'text-center'
+                                        : 'text-left'
+                                    }`}
+                                  >
+                                    {col}
+                                  </th>
+                                ))}
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                              {consolidatedData.rows.length === 0 ? (
+                                <tr>
+                                  <td colSpan={CONSOLIDATED_COLUMNS.length} className="px-4 py-10 text-center text-slate-400 italic">
+                                    Nenhum contrato ativo ou lançamento encontrado para {consolidatedData.title}.
+                                  </td>
+                                </tr>
+                              ) : (
+                                consolidatedData.rows.map((row) => (
+                                  <tr key={row.id} className="hover:bg-slate-50/70 transition-colors">
+                                    <td className="px-3 py-2.5 font-bold text-slate-800">{row.locador}</td>
+                                    <td className="px-3 py-2.5 font-medium text-slate-700">{row.locatario}</td>
+                                    <td className="px-3 py-2.5 text-right font-semibold text-slate-700">{fmtMoney(row.aluguelOrig)}</td>
+                                    <td className="px-3 py-2.5 text-center text-slate-600">{row.dataOrigAluguel ?? '-'}</td>
+                                    <td className={`px-3 py-2.5 text-right font-bold ${row.isPaid ? 'text-emerald-600' : 'text-slate-400'}`}>
+                                      {fmtMoney(row.valorPago)}
+                                    </td>
+                                    <td className="px-3 py-2.5 text-center text-slate-600">
+                                      {row.dataPag ? formatReportDate(row.dataPag) : '-'}
+                                    </td>
+                                    <td className="px-3 py-2.5 text-right text-slate-600">{fmtMoney(row.valorCondominio)}</td>
+                                    <td className="px-3 py-2.5 text-center text-slate-400">{row.dataOrigCondominio || '-'}</td>
+                                    <td className="px-3 py-2.5 text-right font-semibold text-slate-700">{fmtMoney(row.comissao)}</td>
+                                    <td className="px-3 py-2.5 text-center font-bold text-slate-600">{row.mesReaj || '-'}</td>
+                                    <td className={`px-3 py-2.5 text-center ${row.contractExpired ? 'text-rose-600 font-bold' : 'text-slate-600'}`}>
+                                      {row.vencContrato ? formatReportDate(row.vencContrato) : '-'}
+                                    </td>
+                                    <td className={`px-3 py-2.5 text-right font-bold ${row.isTransferDone ? 'text-blue-600' : 'text-slate-800'}`}>
+                                      {fmtMoney(row.valorRepasse)}
+                                    </td>
+                                    <td className="px-3 py-2.5 text-center text-slate-600">
+                                      {row.dataRepasse ? formatReportDate(row.dataRepasse) : '-'}
+                                    </td>
+                                  </tr>
+                                ))
+                              )}
+                            </tbody>
+                            {consolidatedData.rows.length > 0 && (
+                              <tfoot>
+                                <tr className="bg-slate-50 border-t-2 border-slate-200 font-black text-slate-800">
+                                  <td className="px-3 py-3" colSpan={2}>
+                                    TOTAIS ({consolidatedData.rows.length})
+                                  </td>
+                                  <td className="px-3 py-3 text-right">{fmtMoney(consolidatedData.totals.aluguelOrig)}</td>
+                                  <td className="px-3 py-3" />
+                                  <td className="px-3 py-3 text-right text-emerald-700">{fmtMoney(consolidatedData.totals.valorPago)}</td>
+                                  <td className="px-3 py-3" />
+                                  <td className="px-3 py-3 text-right">{fmtMoney(consolidatedData.totals.valorCondominio)}</td>
+                                  <td className="px-3 py-3" />
+                                  <td className="px-3 py-3 text-right">{fmtMoney(consolidatedData.totals.comissao)}</td>
+                                  <td className="px-3 py-3" colSpan={2} />
+                                  <td className="px-3 py-3 text-right text-blue-700">{fmtMoney(consolidatedData.totals.valorRepasse)}</td>
+                                  <td className="px-3 py-3" />
+                                </tr>
+                              </tfoot>
+                            )}
+                          </table>
+                        </div>
+                      </section>
 
                       <section id="report-financial-section" className="space-y-6">
                         <div className="flex justify-between items-center border-l-4 border-emerald-500 pl-4 py-1">
@@ -2645,6 +2881,8 @@ export default function App() {
                       </div>
                     </div>
                   </div>
+                    );
+                  })()}
 
                   {/* Segurança e Backup (Abaixo do relatório na tela) */}
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-6 print:hidden">

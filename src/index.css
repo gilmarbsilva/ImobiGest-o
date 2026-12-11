@@ -241,6 +241,31 @@ body {
     display: none !important;
   }
 
+  .print-consolidated-only section:not(#report-consolidated-section) {
+    display: none !important;
+  }
+
+  .print-consolidated-only .report-header {
+    margin-bottom: 0.75rem !important;
+    padding-bottom: 0.5rem !important;
+  }
+
+  .print-consolidated-only #report-consolidated-section table {
+    font-size: 9px !important;
+    width: 100% !important;
+  }
+
+  .print-consolidated-only #report-consolidated-section tr {
+    break-inside: avoid;
+  }
+
+  .print-consolidated-only #report-consolidated-section th,
+  .print-consolidated-only #report-consolidated-section td {
+    padding: 4px 5px !important;
+    border: 1px solid #cbd5e1 !important;
+    white-space: nowrap !important;
+  }
+
   .report-header {
     display: block !important;
     border-bottom: 2px solid #10b981 !important;

@@ -65,6 +65,7 @@ export interface Contract {
   condo_status?: 'pending' | 'paid' | 'n/a';
   last_adjustment_date?: string;
   next_adjustment_date?: string;
+  admin_tax?: number;
   status?: 'ativo' | 'finalizado' | 'suspenso';
 }
 
@@ -80,6 +81,7 @@ export interface Payment {
   extra_payments?: string;
   status: 'pending' | 'paid' | 'overdue';
   tenant_name?: string;
+  owner_name?: string;
   address?: string;
   commission_value?: number;
   broker_commission_value?: number;
